@@ -10,7 +10,7 @@ from dotenv import load_dotenv
 
 from utils import (
     generate_news_urls_to_scrape,
-    scrape_with_brightdata,
+    scrape_with_requests,
     clean_html_to_text,
     extract_headlines,
     summarize_with_anthropic_news_script,
@@ -38,13 +38,10 @@ class NewsScraper:
             async with self._rate_limiter:
                 try:
                     urls = generate_news_urls_to_scrape([topic])
-                    search_html = scrape_with_brightdata(urls[topic])
+                    search_html = scrape_with_requests(urls[topic])
                     clean_text = clean_html_to_text(search_html)
                     headlines = extract_headlines(clean_text)
-                    summary = summarize_with_anthropic_news_script(
-                        api_key=os.getenv("ANTHROPIC_API_KEY"),
-                        headlines=headlines
-                    )
+                    summary = summarize_with_ollama(headlines=headlines)
                     results[topic] = summary
                 except Exception as e:
                     results[topic] = f"Error: {str(e)}"

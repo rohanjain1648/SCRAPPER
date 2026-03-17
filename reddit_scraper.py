@@ -1,24 +1,10 @@
 from typing import List
 import os
-from utils import *
-from typing import List
 import asyncio
-from mcp import ClientSession, StdioServerParameters
-from mcp.client.stdio import stdio_client
-from langchain_mcp_adapters.tools import load_mcp_tools
-from langgraph.prebuilt import create_react_agent
-from langchain_anthropic import ChatAnthropic
-from dotenv import load_dotenv
-import os
-from tenacity import (
-    retry, 
-    stop_after_attempt,
-    wait_exponential,
-    retry_if_exception_type
-)
-from aiolimiter import AsyncLimiter
-from tenacity import retry, stop_after_attempt, wait_exponential
 from datetime import datetime, timedelta
+import requests
+import ollama
+from dotenv import load_dotenv
 
 
 load_dotenv()
@@ -28,75 +14,66 @@ two_weeks_ago = datetime.today() - timedelta(days=14)
 two_weeks_ago_str = two_weeks_ago.strftime('%Y-%m-%d')
 
 
-class MCPOverloadedError(Exception):
-    pass
-
-
-mcp_limiter = AsyncLimiter(1, 15)
-
-model = ChatAnthropic(model="claude-3-5-sonnet-20240620")
-
-server_params = StdioServerParameters(
-    command="npx",
-    env={
-        "API_TOKEN": os.getenv("API_TOKEN"),
-        "WEB_UNLOCKER_ZONE": os.getenv("WEB_UNLOCKER_ZONE"),
-    },
-    args=["@brightdata/mcp"],
-)
-
-
-@retry(
-    stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=15, max=60),
-    retry=retry_if_exception_type(MCPOverloadedError),
-    reraise=True
-)
-async def process_topic(agent, topic: str):
-    async with mcp_limiter:
-        messages = [
-            {
-                "role": "system",
-                "content": f"""You are a Reddit analysis expert. Use available tools to:
-                1. Find top 2 posts about the given topic BUT only after {two_weeks_ago_str}, NOTHING before this date strictly!
-                2. Analyze their content and sentiment
-                3. Create a summary of discussions and overall sentiment"""
-            },
-            {
-                "role": "user",
-                "content": f"""Analyze Reddit posts about '{topic}'. 
-                Provide a comprehensive summary including:
-                - Main discussion points
-                - Key opinions expressed
-                - Any notable trends or patterns
-                - Summarize the overall narrative, discussion points and also quote interesting comments without mentioning names
-                - Overall sentiment (positive/neutral/negative)"""
-            }                   
-        ]
+async def process_topic(topic: str) -> str:
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    }
+    
+    # Using public Reddit JSON API for search
+    search_url = f"https://www.reddit.com/search.json?q={topic}&sort=top&t=month&limit=5"
+    
+    try:
+        response = requests.get(search_url, headers=headers, timeout=15)
+        response.raise_for_status()
+        data = response.json()
         
-        try:
-            response = await agent.ainvoke({"messages": messages})
-            return response["messages"][-1].content
-        except Exception as e:
-            if "Overloaded" in str(e):
-                raise MCPOverloadedError("Service overloaded")
-            else:
-                raise
-
-
+        posts = data.get("data", {}).get("children", [])
+        if not posts:
+            return f"No recent Reddit discussions found for '{topic}'."
+            
+        compiled_text = []
+        for post in posts:
+            post_data = post.get("data", {})
+            title = post_data.get("title", "")
+            selftext = post_data.get("selftext", "")
+            compiled_text.append(f"Title: {title}\nContent: {selftext}")
+            
+        full_text = "\n\n---\n\n".join(compiled_text)
+        
+        system_prompt = f"""You are a Reddit analysis expert. 
+        Analyze the provided Reddit posts and create a comprehensive summary including:
+        - Main discussion points
+        - Key opinions expressed
+        - Any notable trends or patterns
+        - Summarize the overall narrative, discussion points
+        - Overall sentiment (positive/neutral/negative)"""
+        
+        user_prompt = f"Here are the top recent Reddit posts about '{topic}':\n\n{full_text}"
+        
+        client = ollama.Client(host=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
+        
+        response = client.generate(
+            model=os.getenv("OLLAMA_MODEL", "llama3.2"),
+            prompt=f"{system_prompt}\n\nUser: {user_prompt}\nSummary:",
+            options={
+                "temperature": 0.4,
+                "max_tokens": 800
+            },
+            stream=False
+        )
+        
+        return response['response']
+        
+    except Exception as e:
+        print(f"Error scraping Reddit for {topic}: {str(e)}")
+        return f"Error retrieving Reddit discussions: {str(e)}"
 
 async def scrape_reddit_topics(topics: List[str]) -> dict[str, dict]:
-    """Process list of topics and return analysis results"""
-    async with stdio_client(server_params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            tools = await load_mcp_tools(session)
-            agent = create_react_agent(model, tools)
-            
-            reddit_results = {}
-            for topic in topics:
-                summary = await process_topic(agent, topic)
-                reddit_results[topic] = summary
-                await asyncio.sleep(5)  # Maintain rate limiting
-                
-            return {"reddit_analysis": reddit_results}
+    """Process list of topics and return analysis results without MCP"""
+    reddit_results = {}
+    for topic in topics:
+        summary = await process_topic(topic)
+        reddit_results[topic] = summary
+        await asyncio.sleep(2)  # Maintain rate limiting
+        
+    return {"reddit_analysis": reddit_results}

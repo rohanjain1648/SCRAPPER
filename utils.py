@@ -40,25 +40,23 @@ def generate_news_urls_to_scrape(list_of_keywords):
     return valid_urls_dict
 
 
-def scrape_with_brightdata(url: str) -> str:
-    """Scrape a URL using BrightData"""
+def scrape_with_requests(url: str) -> str:
+    """Scrape a URL using standard requests library (Free Alternative)"""
     headers = {
-        "Authorization": f"Bearer {os.getenv('BRIGHTDATA_API_KEY')}",
-        "Content-Type": "application/json"
-    }
-
-    payload = {
-        "zone": os.getenv('BRIGHTDATA_WEB_UNLOCKER_ZONE'),
-        "url": url,
-        "format": "raw"
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept-Encoding": "gzip, deflate, br",
+        "Connection": "keep-alive",
+        "Upgrade-Insecure-Requests": "1"
     }
     
     try:
-        response = requests.post("https://api.brightdata.com/request", json=payload, headers=headers)
+        response = requests.get(url, headers=headers, timeout=15)
         response.raise_for_status()
         return response.text
-    except requests.exceptions.RequestException as e:
-        raise HTTPException(status_code=500, detail=f"BrightData error: {str(e)}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Scraping error: {str(e)}")
 
 
 def clean_html_to_text(html_content: str) -> str:
@@ -111,9 +109,8 @@ def summarize_with_ollama(headlines) -> str:
     try:
         client = ollama.Client(host=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
         
-        # Generate response using the Ollama client
         response = client.generate(
-            model="llama3.2",
+            model=os.getenv("OLLAMA_MODEL", "llama3.2"),
             prompt=prompt,
             options={
                 "temperature": 0.4,
@@ -171,19 +168,19 @@ def generate_broadcast_news(api_key, news_data, reddit_data, topics):
             "\n\n--- NEW TOPIC ---\n\n".join(topic_blocks)
         )
 
-        llm = ChatAnthropic(
-            model="claude-3-opus-20240229",
-            api_key=api_key,
-            temperature=0.3,
-            max_tokens=4000,
+        client = ollama.Client(host=os.getenv("OLLAMA_HOST", "http://localhost:11434"))
+        
+        response = client.generate(
+            model=os.getenv("OLLAMA_MODEL", "llama3.2"),
+            prompt=f"{system_prompt}\n\nUser: {user_prompt}\nNews Report:",
+            options={
+                "temperature": 0.4,
+                "max_tokens": 1500
+            },
+            stream=False
         )
 
-        response = llm.invoke([
-            SystemMessage(content=system_prompt),
-            HumanMessage(content=user_prompt)
-        ])
-
-        return response.content
+        return response['response']
 
     except Exception as e:
         raise e
@@ -209,7 +206,7 @@ Remember: Your only output should be a clean script that is ready to be read out
 
     try:
         llm = ChatAnthropic(
-            model="claude-3-opus-20240229",  # Or claude-3-sonnet for faster/lower-cost runs
+            model="claude-3-opus-20240229",
             api_key=api_key,
             temperature=0.4,
             max_tokens=1000

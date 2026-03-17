@@ -34,12 +34,9 @@ async def generate_news_audio(request: NewsRequest):
             topics=request.topics
         )
 
-        audio_path = text_to_audio_elevenlabs_sdk(
+        audio_path = tts_to_audio(
             text=news_summary,
-            voice_id="JBFqnCBsd6RMkjVDRZzb",
-            model_id="eleven_multilingual_v2",
-            output_format="mp3_44100_128",
-            output_dir="audio"
+            language='en'
         )
 
         if audio_path and Path(audio_path).exists():

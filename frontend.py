@@ -7,7 +7,7 @@ SOURCE_TYPES = Literal["news", "reddit", "both"]
 BACKEND_URL = "http://localhost:1234"  # Update port if needed
 
 def main(): 
-    st.title("🥷 NewsNinja")
+    st.title("NewsNinja")
     st.markdown("#### 🎙️ News & Reddit Audio Summarizer")
    
     # Initialize session state
@@ -35,7 +35,7 @@ def main():
             placeholder="e.g. Artificial Intelligence"
         )
     with col2:
-        add_disabled = len(st.session_state.topics) >= 1 or not new_topic.strip()
+        add_disabled = len(st.session_state.topics) >= 5 or not new_topic.strip()
         if st.button("Add ➕", disabled=add_disabled):
             st.session_state.topics.append(new_topic.strip())
             st.session_state.input_key += 1
